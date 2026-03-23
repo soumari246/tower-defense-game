@@ -1,4 +1,4 @@
-import React, { useRef, useCallback, useState } from 'react';
+import React, { useRef, useCallback, useState, useEffect } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, Dimensions, StatusBar, Platform,
 } from 'react-native';
@@ -1112,28 +1112,12 @@ export default function App() {
     setPhase('start');
   }, [stopLoop]);
 
-  // Web/Native 共通の座標取得
-  const getCoords = useCallback((e) => {
-    if (Platform.OS === 'web') {
-      const ne = e.nativeEvent || e;
-      const rect = svgRef.current?.getBoundingClientRect?.() ?? { left: 0, top: 0 };
-      if (ne.touches && ne.touches.length > 0) {
-        return { x: ne.touches[0].clientX - rect.left, y: ne.touches[0].clientY - rect.top };
-      }
-      const cx = ne.clientX ?? ne.offsetX ?? CX;
-      const cy = ne.clientY ?? ne.offsetY ?? CY;
-      return { x: cx - rect.left, y: cy - rect.top };
-    }
-    return { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY };
-  }, []);
-
-  const handleTouch = useCallback((e) => {
-    const { x: locationX, y: locationY } = getCoords(e);
-    const dx   = locationX - JOY_X;
-    const dy   = locationY - JOY_Y;
+  // 座標→エイム更新（ネイティブ・Web共通ロジック）
+  const applyCoords = useCallback((lx, ly) => {
+    const dx   = lx - JOY_X;
+    const dy   = ly - JOY_Y;
     const dist = Math.sqrt(dx * dx + dy * dy);
     if (dist < JOY_BASE_R + 100) {
-      // Joystick area — clamp stick within max drag radius
       const clamp = Math.min(dist, JOY_MAX_DRAG);
       const ndx   = dist > 2 ? (dx / dist) * clamp : 0;
       const ndy   = dist > 2 ? (dy / dist) * clamp : 0;
@@ -1145,14 +1129,54 @@ export default function App() {
         };
       }
     } else {
-      // Direct tap aim outside joystick
-      aimRef.current = { x: locationX, y: locationY };
+      aimRef.current = { x: lx, y: ly };
     }
   }, []);
+
+  // ネイティブ用タッチハンドラ
+  const handleTouch = useCallback((e) => {
+    const { locationX, locationY } = e.nativeEvent;
+    applyCoords(locationX, locationY);
+  }, [applyCoords]);
 
   const handleTouchEnd = useCallback(() => {
     joyRef.current = { dx: 0, dy: 0 };
   }, []);
+
+  // Web用: documentレベルでマウス・タッチを捕捉してエイム制御
+  useEffect(() => {
+    if (Platform.OS !== 'web' || phase !== 'playing') return;
+
+    const getSVGXY = (e) => {
+      const svgEl = document.querySelector('svg');
+      const rect  = svgEl ? svgEl.getBoundingClientRect() : { left: 0, top: 0 };
+      if (e.touches && e.touches.length > 0) {
+        return { x: e.touches[0].clientX - rect.left, y: e.touches[0].clientY - rect.top };
+      }
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    };
+
+    const onDown      = (e) => { const { x, y } = getSVGXY(e); applyCoords(x, y); };
+    const onMove      = (e) => { if (e.buttons > 0) { const { x, y } = getSVGXY(e); applyCoords(x, y); } };
+    const onTouchMove = (e) => { e.preventDefault(); const { x, y } = getSVGXY(e); applyCoords(x, y); };
+    const onUp        = () => { joyRef.current = { dx: 0, dy: 0 }; };
+
+    document.addEventListener('mousedown',  onDown);
+    document.addEventListener('mousemove',  onMove);
+    document.addEventListener('mouseup',    onUp);
+    document.addEventListener('touchstart', onDown,      { passive: true });
+    document.addEventListener('touchmove',  onTouchMove, { passive: false });
+    document.addEventListener('touchend',   onUp);
+
+    return () => {
+      document.removeEventListener('mousedown',  onDown);
+      document.removeEventListener('mousemove',  onMove);
+      document.removeEventListener('mouseup',    onUp);
+      document.removeEventListener('touchstart', onDown);
+      document.removeEventListener('touchmove',  onTouchMove);
+      document.removeEventListener('touchend',   onUp);
+    };
+  }, [phase, applyCoords]);
 
   const gs = gsRef.current;
 
@@ -1166,20 +1190,11 @@ export default function App() {
     <View style={styles.container}>
       <StatusBar hidden />
       <Svg
-        ref={svgRef}
         width={SW} height={SH}
         onStartShouldSetResponder={() => true}
         onResponderGrant={handleTouch}
         onResponderMove={handleTouch}
         onResponderRelease={handleTouchEnd}
-        {...(Platform.OS === 'web' ? {
-          onMouseDown:  handleTouch,
-          onMouseMove:  (e) => { if (e.buttons > 0) handleTouch(e); },
-          onMouseUp:    handleTouchEnd,
-          onTouchStart: handleTouch,
-          onTouchMove:  handleTouch,
-          onTouchEnd:   handleTouchEnd,
-        } : {})}
       >
         {/* BG */}
         <Rect x={0} y={0} width={SW} height={SH} fill="#080815" />
