@@ -1,6 +1,6 @@
 import React, { useRef, useCallback, useState } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, Dimensions, StatusBar,
+  View, Text, TouchableOpacity, StyleSheet, Dimensions, StatusBar, Platform,
 } from 'react-native';
 import Svg, {
   Circle, Rect, Polygon, Line, G, Ellipse, Path,
@@ -1055,6 +1055,7 @@ export default function App() {
   const rafRef      = useRef(null);
   const lastTimeRef = useRef(null);
   const joyRef      = useRef({ dx: 0, dy: 0 }); // joystick stick offset
+  const svgRef      = useRef(null); // SVG要素の参照（Web座標計算用）
   const [phase, setPhase] = useState('start');
   // tick just forces re-render each frame
   const [, setTick] = useState(0);
@@ -1111,8 +1112,23 @@ export default function App() {
     setPhase('start');
   }, [stopLoop]);
 
+  // Web/Native 共通の座標取得
+  const getCoords = useCallback((e) => {
+    if (Platform.OS === 'web') {
+      const ne = e.nativeEvent || e;
+      const rect = svgRef.current?.getBoundingClientRect?.() ?? { left: 0, top: 0 };
+      if (ne.touches && ne.touches.length > 0) {
+        return { x: ne.touches[0].clientX - rect.left, y: ne.touches[0].clientY - rect.top };
+      }
+      const cx = ne.clientX ?? ne.offsetX ?? CX;
+      const cy = ne.clientY ?? ne.offsetY ?? CY;
+      return { x: cx - rect.left, y: cy - rect.top };
+    }
+    return { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY };
+  }, []);
+
   const handleTouch = useCallback((e) => {
-    const { locationX, locationY } = e.nativeEvent;
+    const { x: locationX, y: locationY } = getCoords(e);
     const dx   = locationX - JOY_X;
     const dy   = locationY - JOY_Y;
     const dist = Math.sqrt(dx * dx + dy * dy);
@@ -1150,11 +1166,20 @@ export default function App() {
     <View style={styles.container}>
       <StatusBar hidden />
       <Svg
+        ref={svgRef}
         width={SW} height={SH}
         onStartShouldSetResponder={() => true}
         onResponderGrant={handleTouch}
         onResponderMove={handleTouch}
         onResponderRelease={handleTouchEnd}
+        {...(Platform.OS === 'web' ? {
+          onMouseDown:  handleTouch,
+          onMouseMove:  (e) => { if (e.buttons > 0) handleTouch(e); },
+          onMouseUp:    handleTouchEnd,
+          onTouchStart: handleTouch,
+          onTouchMove:  handleTouch,
+          onTouchEnd:   handleTouchEnd,
+        } : {})}
       >
         {/* BG */}
         <Rect x={0} y={0} width={SW} height={SH} fill="#080815" />
